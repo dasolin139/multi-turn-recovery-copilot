@@ -1,0 +1,169 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Multi-turn Recovery Copilot</title>
+  <meta name="description" content="Responses API / tools / multi-turn 회귀가 났을 때 개발자가 다음 액션과 우회 경로를 바로 정리하도록 돕는 초경량 공개 MVP" />
+  <style>
+    :root{--bg:#09111f;--card:#101b33;--line:#2c3d67;--text:#edf3ff;--muted:#a9b6d5;--accent:#79a6ff;--good:#96efb4;--warn:#ffd98f}
+    *{box-sizing:border-box} body{margin:0;background:linear-gradient(180deg,#09111f,#0d1730 55%,#09111f);color:var(--text);font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Noto Sans KR',sans-serif;line-height:1.58}
+    .wrap{max-width:1120px;margin:0 auto;padding:28px 18px 60px}.card{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:18px;box-shadow:0 16px 34px rgba(0,0,0,.24)}
+    .hero{display:grid;grid-template-columns:1.1fr .9fr;gap:18px}h1,h2,h3{margin:0 0 10px}h1{font-size:36px;line-height:1.14}.muted{color:var(--muted)}
+    .pill{display:inline-block;border:1px solid #42558f;background:#162449;border-radius:999px;padding:6px 10px;margin:0 6px 6px 0;font-size:12px;color:#d7e3ff}
+    .stats{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-top:14px}.stat{background:#0b1428;border:1px solid #2f406d;border-radius:14px;padding:12px}.stat b{display:block;font-size:22px}
+    .cta{display:flex;gap:10px;flex-wrap:wrap;margin-top:16px}button,.btn{appearance:none;border:none;background:#4f79ff;color:#fff;font-weight:700;padding:12px 16px;border-radius:12px;cursor:pointer;text-decoration:none;display:inline-flex;align-items:center;justify-content:center}
+    .btn.secondary{background:#182747;border:1px solid #455a93;color:#e0e9ff}.btn.ghost{background:transparent;border:1px solid #4a619d;color:#dbe7ff}
+    label{display:block;font-size:13px;color:#d8e3ff;margin:12px 0 6px}input,select,textarea{width:100%;padding:12px;border-radius:12px;border:1px solid #344775;background:#0b1427;color:var(--text)}textarea{min-height:96px;resize:vertical}
+    .grid2{display:grid;grid-template-columns:repeat(2,1fr);gap:14px}.out{white-space:pre-wrap;background:#091223;border:1px solid #344775;border-radius:14px;padding:14px}.result{display:none;margin-top:16px}
+    .notice{font-size:13px;color:#d3def8;background:#10182e;border:1px dashed #445a95;border-radius:12px;padding:12px;margin-top:12px}.list li{margin:0 0 8px}a{color:#9fc0ff}.tag{color:var(--warn);font-weight:700}
+    @media (max-width:860px){.hero,.grid2,.stats{grid-template-columns:1fr}}
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="hero">
+      <section class="card">
+        <div class="pill">MVP</div><div class="pill">Responses API</div><div class="pill">Multi-turn</div><div class="pill">Tool calling</div>
+        <h1>멀티턴 / 툴 호출이 깨졌을 때,<br>개발자가 바로 쓸 <span style="color:var(--good)">복구안 + 재현 요약</span>을 1분 안에 만듭니다.</h1>
+        <p class="muted">Responses API turn 2에서 400이 나거나, reasoning/message pairing, null output_text, provider adapter mismatch 같은 회귀가 터질 때 다음 액션이 막막한 개발자를 위한 공개 MVP입니다.</p>
+        <div class="stats">
+          <div class="stat"><span class="muted">대상</span><b>AI 개발자</b></div>
+          <div class="stat"><span class="muted">입력 시간</span><b>60초</b></div>
+          <div class="stat"><span class="muted">출력</span><b>복구 체크리스트</b></div>
+          <div class="stat"><span class="muted">측정</span><b>생성/복사/문의</b></div>
+        </div>
+        <div class="cta">
+          <a class="btn" href="#builder" id="heroStartBtn">지금 복구안 만들기</a>
+          <a class="btn secondary" href="mailto:dasolin.mvp.factory@gmail.com?subject=Multi-turn%20Recovery%20Pilot" id="heroContactBtn">파일럿 문의</a>
+        </div>
+        <div class="notice">실제 측정 수단: <b>복구안 생성 클릭</b>, <b>복사 클릭</b>, <b>문의 메일 클릭</b>. 1차 MVP는 브라우저 localStorage 계측 + 실제 mailto 문의로 검증합니다.</div>
+      </section>
+
+      <section class="card" id="builder">
+        <h2>AI SDK 회귀 복구안 생성기</h2>
+        <p class="muted">현재 증상과 환경만 넣으면, 개발자용 복구 순서 + vendor issue용 재현 요약을 만듭니다.</p>
+        <div class="grid2">
+          <div>
+            <label>장애 유형</label>
+            <select id="issueType">
+              <option value="turn2-400">Responses API turn 2에서 400 발생</option>
+              <option value="reasoning-pairing">reasoning/message pairing 제약으로 multi-turn 실패</option>
+              <option value="null-output-text">output_text null 처리 실패 / helper TypeError</option>
+              <option value="provider-mismatch">provider adapter mismatch / tool streaming 실패</option>
+              <option value="retry-storm">429 retry amplification / concurrency 폭주</option>
+              <option value="other">기타 tools / streaming / multi-turn 장애</option>
+            </select>
+          </div>
+          <div>
+            <label>영향 범위</label>
+            <select id="impact">
+              <option>개발 중 재현은 되지만 프로덕션 대응 불명확</option>
+              <option>프로덕션 대화 흐름이 turn 2부터 끊김</option>
+              <option>특정 provider/adapter 조합만 장애</option>
+              <option>동시성 증가 시 지연/비용 급증</option>
+            </select>
+          </div>
+        </div>
+        <div class="grid2">
+          <div>
+            <label>환경</label>
+            <input id="env" placeholder="예: openai-python 2.30.0 + Responses API + gpt-5.4 + tools enabled" />
+          </div>
+          <div>
+            <label>첫 장애 시각</label>
+            <input id="time" placeholder="예: 2026-04-01 18:20 UTC" />
+          </div>
+        </div>
+        <label>실패 메시지 / 체감 증상</label>
+        <textarea id="symptom" placeholder="예: Unknown parameter input[1].status / No tool call found for function call output with call_id ..."></textarea>
+        <label>이미 해본 시도</label>
+        <textarea id="change" placeholder="예: response.output 그대로 재사용, message만 필터링, api-version 제거, previous_response_id로 변경 시도"></textarea>
+        <button id="generateBtn">복구안 생성</button>
+        <div class="result" id="resultBox">
+          <h3>생성된 복구안</h3>
+          <div class="out" id="output"></div>
+          <div class="cta">
+            <button id="copyBtn">복사하기</button>
+            <a class="btn ghost" id="mailBtn" href="#">이 내용으로 문의 메일 열기</a>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <section class="card" style="margin-top:18px">
+      <h2>왜 이 MVP를 오늘 만들었나</h2>
+      <ul class="list">
+        <li>오늘 Step1에서 가장 높은 불편은 <span class="tag">Responses API / tools / multi-turn 경계의 회귀</span>였습니다.</li>
+        <li>실제 외부 근거로 <a href="https://github.com/openai/openai-python/issues/3009" target="_blank">openai/openai-python#3009</a>, <a href="https://github.com/openai/openai-python/issues/3008" target="_blank">#3008</a>, <a href="https://github.com/vercel/ai/issues/14009" target="_blank">vercel/ai#14009</a>, <a href="https://github.com/langchain-ai/langchainjs/issues/10566" target="_blank">langchainjs#10566</a> 같은 사례가 같은 24시간 문제군 안에 강하게 모였습니다.</li>
+        <li>공통점은 “장애가 난다”보다 <b>어떤 입력을 버리고 어떤 우회 경로를 써야 하는지 개발자가 즉시 판단하기 어렵다</b>는 점입니다.</li>
+      </ul>
+      <p class="muted">즉, 오늘 MVP는 자동 수정기보다 먼저 <b>복구 순서 + 재현 설명 + escalation 문안</b>을 빠르게 만들어 주는 도구에 집중했습니다.</p>
+    </section>
+  </div>
+
+<script>
+const presets = {
+  'turn2-400': {
+    suspected:'response.output 재사용 과정에서 status/null/unknown fields가 input에 섞여 turn 2에서 거절되는 가능성',
+    next:['response.output 전체를 그대로 넘기지 말고 API가 허용하는 필드만 canonicalize 하기','가능하면 previous_response_id 기반 continuation으로 전환하기','turn 1과 turn 2 payload diff를 저장해 어떤 필드가 추가됐는지 확인하기','vendor issue에는 최소 재현 payload와 model/version을 함께 붙이기']
+  },
+  'reasoning-pairing': {
+    suspected:'reasoning item과 message item의 pairing 제약을 깨뜨려 다음 턴 input이 orphaned state가 된 가능성',
+    next:['message만 필터링하는 로직을 멈추고 reasoning/message pair를 보존하기','input builder에 pairing validator를 추가하기','pair를 유지하기 어렵다면 previous_response_id로 우회하기','vendor issue에 pair 제거 전후 payload를 같이 첨부하기']
+  },
+  'null-output-text': {
+    suspected:'helper property가 null text content를 문자열처럼 가정해 후처리 단계에서 TypeError를 일으키는 가능성',
+    next:['output_text accessor 대신 raw content item 순회로 fallback 구현','null-safe join 로직 추가','문제가 helper인지 API payload인지 raw response 저장으로 분리 확인','런타임 hotfix 후 vendor issue 링크를 코드 주석/incident 문서에 남기기']
+  },
+  'provider-mismatch': {
+    suspected:'provider adapter가 endpoint/query/tool-call contract를 잘못 맞춰 tool streaming 단계에서 mismatch를 만든 가능성',
+    next:['직접 HTTP 호출과 SDK 호출을 나눠 비교하기','api-version/query/header 같은 adapter-added params를 diff로 확인하기','문제가 provider endpoint 조합에 한정되는지 matrix로 적기','안전 조합을 feature flag로 임시 고정하기']
+  },
+  'retry-storm': {
+    suspected:'429 처리 불일치와 Retry-After 해석 누락으로 동시성 상황에서 retry amplification이 생긴 가능성',
+    next:['Retry-After 우선 처리와 jitter backoff를 명시하기','provider별 retry policy를 공통 wrapper로 통일하기','동시성 상한을 낮춘 안전 모드로 즉시 전환하기','rate-limit event 수를 별도 로그로 분리해 vendor issue와 내부 incident 둘 다 남기기']
+  },
+  'other': {
+    suspected:'tools / streaming / multi-turn 경계의 상태 전이 또는 serialization drift 가능성',
+    next:['마지막 정상 요청과 첫 실패 요청을 payload 단위로 비교하기','UI 증상과 raw API 에러를 분리 기록하기','임시 우회 경로(previous_response_id, tool off, provider swap 등)를 한 줄씩 검증하기','재현 단계를 4단계 이내로 축약해 vendor issue로 보내기']
+  }
+};
+const state = JSON.parse(localStorage.getItem('multi-turn-recovery-mvp-stats') || '{}');
+function bump(key){ state[key]=(state[key]||0)+1; localStorage.setItem('multi-turn-recovery-mvp-stats', JSON.stringify(state)); }
+document.getElementById('heroStartBtn').addEventListener('click', ()=> bump('hero_start'));
+document.getElementById('heroContactBtn').addEventListener('click', ()=> bump('hero_contact'));
+document.getElementById('generateBtn').addEventListener('click', ()=> {
+  bump('generate_click');
+  const type = document.getElementById('issueType').value;
+  const impact = document.getElementById('impact').value;
+  const env = document.getElementById('env').value || '미입력';
+  const time = document.getElementById('time').value || '미입력';
+  const symptom = document.getElementById('symptom').value || '미입력';
+  const tried = document.getElementById('change').value || '미입력';
+  const preset = presets[type];
+  const text = [
+    '[Multi-turn Recovery Copilot]',
+    '1) 장애 유형: ' + document.getElementById('issueType').selectedOptions[0].text,
+    '2) 영향 범위: ' + impact,
+    '3) 환경: ' + env,
+    '4) 첫 장애 시각: ' + time,
+    '5) 실패 메시지 / 체감 증상:', symptom,
+    '6) 이미 해본 시도:', tried,
+    '7) 의심 구간: ' + preset.suspected,
+    '8) 개발자용 다음 확인 순서:', preset.next.map((s,i)=>`  ${i+1}. ${s}`).join('\n'),
+    '9) escalation용 한 줄 요약: multi-turn / tools 경계 회귀로 self-serve 복구가 어려워 안전 우회 경로가 필요함'
+  ].join('\n');
+  document.getElementById('output').textContent = text;
+  document.getElementById('resultBox').style.display = 'block';
+  document.getElementById('mailBtn').href = 'mailto:dasolin.mvp.factory@gmail.com?subject=' + encodeURIComponent('[Pilot] Multi-turn Recovery Copilot') + '&body=' + encodeURIComponent(text);
+});
+document.getElementById('copyBtn').addEventListener('click', async ()=> {
+  const txt = document.getElementById('output').textContent; if(!txt) return;
+  try { await navigator.clipboard.writeText(txt); bump('copy_click'); alert('복구안을 복사했습니다.'); }
+  catch(e){ alert('복사는 실패했지만 텍스트는 화면에 남아 있습니다.'); }
+});
+document.getElementById('mailBtn').addEventListener('click', ()=> bump('mail_click'));
+</script>
+</body>
+</html>
